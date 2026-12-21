@@ -1,0 +1,30 @@
+# Put this file at:  <your project>/.streamlit/config.toml
+
+# Shared by light and dark mode
+[theme]
+font = "sans serif"
+baseRadius = "large"
+showWidgetBorder = true
+
+# Used when the phone / browser is in light mode
+[theme.light]
+primaryColor = "#7868E6"
+backgroundColor = "#FAF9FF"
+secondaryBackgroundColor = "#F1EEFC"
+textColor = "#2B2640"
+borderColor = "#E4DEF7"
+
+# Used when the phone / browser is in dark mode (great for night feeds)
+[theme.dark]
+primaryColor = "#A18DF1"
+backgroundColor = "#14121F"
+secondaryBackgroundColor = "#1F1C30"
+textColor = "#EEEBFA"
+borderColor = "#2E2A45"
+
+[client]
+# Hides developer-only menu items for a cleaner phone UI
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
