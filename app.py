@@ -4,7 +4,8 @@ import plotly.express as px
 import random
 import uuid
 
-from pathlib import Path
+import gspread
+from google.oauth2.service_account import Credentials
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from threading import RLock
@@ -26,7 +27,6 @@ st.set_page_config(
 # SETTINGS
 # ==========================================
 
-DATA_FILE = Path(__file__).with_name("baby_data.csv")
 
 UTC = timezone.utc
 
@@ -525,7 +525,7 @@ def empty_state(icon, message):
 
 
 # ==========================================
-# CSV DATA MANAGEMENT
+# GOOGLE SHEETS DATA MANAGEMENT
 # ==========================================
 
 @st.cache_resource
@@ -533,74 +533,69 @@ def get_lock():
     return RLock()
 
 
-def load_data():
-
-    with get_lock():
-
-        if DATA_FILE.exists():
-
-            df = pd.read_csv(DATA_FILE)
-
-        else:
-
-            df = pd.DataFrame(columns=COLUMNS)
-
-    df["Timestamp"] = pd.to_datetime(
-        df["Timestamp"],
-        utc=True,
-        format="mixed"
+@st.cache_resource(show_spinner=False)
+def get_worksheet():
+    settings = st.secrets["google_sheets"]
+    creds = Credentials.from_service_account_info(
+        dict(st.secrets["gcp_service_account"]),
+        scopes=["https://www.googleapis.com/auth/spreadsheets"]
     )
-
-    return df.sort_values(
-        "Timestamp",
-        ascending=False
-    ).reset_index(drop=True)
+    book = gspread.authorize(creds).open_by_key(settings["spreadsheet_id"])
+    return book.worksheet(settings["worksheet_name"])
 
 
-def save_data(df):
+def load_data():
+    try:
+        with get_lock():
+            values = get_worksheet().get("A:C")
 
-    temporary_file = DATA_FILE.with_suffix(".tmp")
+        if not values or values[0] != COLUMNS:
+            st.error("The first row must contain ID, Timestamp and Activity in A1:C1.")
+            st.stop()
 
-    df.to_csv(temporary_file, index=False)
+        rows = [row for row in values[1:] if any(row)]
+        df = pd.DataFrame(rows, columns=COLUMNS)
+        df["Timestamp"] = pd.to_datetime(
+            df["Timestamp"], format="mixed", utc=True, errors="coerce"
+        )
+        if (df.isna().any().any() or df["ID"].eq("").any()
+                or df["ID"].duplicated().any()
+                or not df["Activity"].isin(ACTIVITY_ICONS).all()):
+            st.error("Check the sheet for missing or duplicate IDs, invalid dates or unknown activities.")
+            st.stop()
 
-    temporary_file.replace(DATA_FILE)
+        return df.sort_values("Timestamp", ascending=False).reset_index(drop=True)
+
+    except Exception as exc:
+        st.error(f"Could not read Google Sheets ({type(exc).__name__}). Check access and reload.")
+        st.stop()
 
 
 def record_activity(activity):
-
-    with get_lock():
-
-        df = load_data()
-
-        new_entry = pd.DataFrame([{
-            "ID": str(uuid.uuid4()),
-            "Timestamp": datetime.now(UTC),
-            "Activity": activity
-        }])
-
-        df = pd.concat(
-            [df, new_entry],
-            ignore_index=True
-        )
-
-        save_data(df)
-
-    st.session_state["message"] = (
-        f"{ACTIVITY_ICONS[activity]} {activity} recorded!"
-    )
+    entry = [str(uuid.uuid4()), datetime.now(UTC).isoformat(), activity]
+    try:
+        with get_lock():
+            get_worksheet().append_row(entry, value_input_option="RAW", table_range="A1:C")
+        st.session_state["message"] = f"{ACTIVITY_ICONS[activity]} {activity} recorded!"
+    except Exception:
+        st.session_state["sheet_error"] = "Save unconfirmed. Check recent activity before tapping again."
 
 
 def delete_activity(activity_id):
-
-    with get_lock():
-
-        df = load_data()
-
-        df = df[df["ID"] != activity_id]
-
-        save_data(df)
-
-    st.session_state["message"] = "Entry removed"
+    try:
+        with get_lock():
+            sheet = get_worksheet()
+            ids = sheet.col_values(1)
+            if activity_id not in ids[1:]:
+                st.session_state["message"] = "Entry already removed"
+                return
+            if ids.count(activity_id) != 1:
+                st.session_state["sheet_error"] = "Duplicate ID. Check the sheet before undoing."
+                return
+            sheet.delete_rows(ids.index(activity_id) + 1)
+        st.session_state["message"] = "Entry removed"
+    except Exception:
+        st.session_state["sheet_error"] = "Undo unconfirmed. Check recent activity before trying again."
 
 
 # ==========================================
@@ -1421,6 +1416,9 @@ def main():
         st.toast(
             st.session_state.pop("message")
         )
+
+    if "sheet_error" in st.session_state:
+        st.error(st.session_state.pop("sheet_error"))
 
     df = load_data()
 

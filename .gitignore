@@ -4,5 +4,7 @@ __pycache__/
 *.pyc
 *.csv
 *.tmp
-.streamlit/secrets.toml
 .env
+.streamlit/secrets.toml
+*.json
+.DS_Store
