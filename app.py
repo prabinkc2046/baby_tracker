@@ -37,13 +37,19 @@ TIMEZONE = ZoneInfo(
 
 COLUMNS = ["ID", "Timestamp", "Activity"]
 
+METHODS = ["Bottle", "Breast"]
+FEEDS = [*METHODS, "Feed"]
+LABELS = {"Bottle": "Bottle fed", "Breast": "Breast fed", "Feed": "Feed · Unspecified",
+          "Pee": "Pee", "Poo": "Poo"}
 ACTIVITY_ICONS = {
-    "Feed": "🍼",
+    "Bottle": "🍼", "Breast": "🤱",
+    "Feed": "🥛",
     "Pee": "💧",
     "Poo": "💩"
 }
 
 ACTIVITY_COLORS = {
+    "Bottle": "#7156CF", "Breast": "#138574",
     "Feed": "#8275E8",
     "Pee": "#55B9E8",
     "Poo": "#E8A65B"
@@ -224,24 +230,22 @@ st.markdown(
         transform: scale(0.98);
     }
 
-    .st-key-btn_feed button {
-        min-height: 72px;
+    .st-key-btn_bottle button, .st-key-btn_breast button {
+        min-height: 68px;
         border: none;
-        color: #FFFFFF;
-        background: linear-gradient(135deg, #7868E6, #A18DF1);
-        box-shadow: 0 8px 20px rgba(108, 99, 217, 0.28);
+        background: linear-gradient(135deg,#6544BC,#795DCE);
+        box-shadow: 0 5px 14px #57399126;
     }
-
-    .st-key-btn_feed button:hover {
-        filter: brightness(1.06);
-        color: #FFFFFF;
+    .st-key-btn_breast button {
+        background: linear-gradient(135deg,#076B61,#14816F);
     }
-
-    .st-key-btn_feed button p {
-        font-size: 20px;
+    .st-key-btn_bottle button p, .st-key-btn_breast button p {
+        font-size: clamp(14px,4vw,18px);
         font-weight: 700;
-        color: #FFFFFF;
+        color: white;
     }
+    .tint-bottle { background: #8061E525; }
+    .tint-breast { background: #13857425; }
 
     .st-key-btn_pee button,
     .st-key-btn_poo button {
@@ -576,7 +580,7 @@ def record_activity(activity):
     try:
         with get_lock():
             get_worksheet().append_row(entry, value_input_option="RAW", table_range="A1:C")
-        st.session_state["message"] = f"{ACTIVITY_ICONS[activity]} {activity} recorded!"
+        st.session_state["message"] = f"{ACTIVITY_ICONS[activity]} {LABELS[activity]} recorded!"
     except Exception:
         st.session_state["sheet_error"] = "Save unconfirmed. Check recent activity before tapping again."
 
@@ -705,7 +709,7 @@ def activity_list_html(rows, show_ago=True):
             f'<div class="list-row">'
             f'<div class="icon-bubble tint-{activity.lower()}">{icon}</div>'
             f'<div class="list-main">'
-            f'<div class="list-name">{activity}</div>'
+            f'<div class="list-name">{LABELS[activity]}</div>'
             f'<div class="list-meta">{format_clock(local_time)}</div>'
             f'</div>'
             f'{ago}'
@@ -791,7 +795,7 @@ def generate_dummy_data():
                 records.append({
                     "ID": str(uuid.uuid4()),
                     "Timestamp": timestamp.astimezone(UTC),
-                    "Activity": "Feed"
+                    "Activity": rng.choice(METHODS)
                 })
 
         # Generate 5-9 pee events per day.
@@ -852,7 +856,12 @@ def show_home(df):
         == today
     ]
 
-    last_feed = get_last_activity(df, "Feed")
+    feeding = df[df["Activity"].isin(FEEDS)]
+    last_feed = None if feeding.empty else feeding.iloc[0]["Timestamp"]
+    heading = "Last feeding"
+    if not feeding.empty:
+        kind = feeding.iloc[0]["Activity"]
+        heading = f"{ACTIVITY_ICONS[kind]} Last feed · {LABELS[kind]}"
 
     if last_feed is not None:
 
@@ -874,7 +883,7 @@ def show_home(df):
     render(
         f"""
         <div class="hero">
-            <div class="hero-pill">🍼 Last feeding</div>
+            <div class="hero-pill">{heading}</div>
             <div class="hero-main">{elapsed}</div>
             <div class="hero-sub">{feed_time}</div>
         </div>
@@ -883,14 +892,11 @@ def show_home(df):
 
     # Main action buttons
 
-    st.button(
-        "🍼 Baby Fed",
-        key="btn_feed",
-        type="primary",
-        width="stretch",
-        on_click=record_activity,
-        args=("Feed",)
-    )
+    with st.container(horizontal=True, gap="small"):
+        for kind in METHODS:
+            st.button(f"{ACTIVITY_ICONS[kind]} {LABELS[kind]}",
+                      key=f"btn_{kind.lower()}", type="primary", width="stretch",
+                      on_click=record_activity, args=(kind,))
 
     with st.container(horizontal=True):
 
@@ -917,7 +923,7 @@ def show_home(df):
         last_entry = df.iloc[0]
 
         st.button(
-            f"↩ Undo last {last_entry['Activity']}",
+            f"↩ Undo last {LABELS[last_entry['Activity']]}",
             key="btn_undo",
             type="tertiary",
             on_click=delete_activity,
@@ -933,6 +939,9 @@ def show_home(df):
 
     counts = today_data["Activity"].value_counts()
 
+    unknown = int(counts.get("Feed", 0))
+    counts = counts.to_dict()
+    counts["Feed"] = sum(counts.get(k, 0) for k in FEEDS)
     stat_cards = ""
 
     for activity, label in [
@@ -953,15 +962,18 @@ def show_home(df):
 
     render(f'<div class="stats">{stat_cards}</div>')
 
-    # Last diaper activities
+    if unknown:
+        st.caption(f"{unknown} of today's feeds have no recorded method.")
 
     last_cards = ""
 
-    for activity, label in [("Pee", "Last pee"), ("Poo", "Last poo")]:
+    for activity, label in [("Bottle", "Bottle · " + str(counts.get("Bottle", 0)) + " today"), ("Breast", "Breast · " + str(counts.get("Breast", 0)) + " today"), ("Pee", "Last pee"), ("Poo", "Last poo")]:
 
         last_time = get_last_activity(df, activity)
 
         value = time_ago(last_time) if last_time is not None else "—"
+        if activity in METHODS and last_time is not None:
+            value = "Last " + value
 
         last_cards += f"""
             <div class="last-card">
@@ -1054,7 +1066,7 @@ def show_analytics(df):
         .unstack(fill_value=0)
         .reindex(
             index=dates,
-            columns=["Feed", "Pee", "Poo"],
+            columns=[*FEEDS, "Pee", "Poo"],
             fill_value=0
         )
         .reset_index()
@@ -1068,40 +1080,26 @@ def show_analytics(df):
     # CHART 1 - DAILY FEEDING FREQUENCY
     # ======================================
 
-    section("🍼 Feeding frequency", "Feeds per day")
-
-    fig_feed = px.bar(
-        daily,
-        x="Day",
-        y="Feed",
-        text="Feed"
-    )
-
-    # Today's bar is highlighted, earlier days are softer.
-
-    bar_colors = [
-        ACTIVITY_COLORS["Feed"] if date == today else "#C9C2F5"
-        for date in daily["Date"]
-    ]
-
-    fig_feed.update_traces(
-        marker_color=bar_colors,
-        textposition="outside",
-        cliponaxis=False,
-        hovertemplate="%{x}: %{y} feeds<extra></extra>"
-    )
-
-    style_figure(
-        fig_feed,
-        height=300,
-        xaxis_title=None,
-        yaxis_title=None,
-        yaxis=dict(
-            rangemode="tozero",
-            range=[0, daily["Feed"].max() + 2]
-        ),
-        bargap=0.35
-    )
+    daily["Unspecified"] = daily["Feed"]
+    daily["Feed"] = daily[FEEDS].sum(axis=1)
+    section("Feeding method", "Last 7 days")
+    st.write(f"**{daily['Feed'].sum()} feeds** · {daily['Bottle'].sum()} bottle · "
+             f"{daily['Breast'].sum()} breast")
+    unknown = daily["Unspecified"].sum()
+    if unknown:
+        st.caption(f"{unknown} unspecified feeds count toward overall feeding statistics. "
+                   "The bars show feeds with a recorded method.")
+    fig_feed = px.bar(daily, x="Day", y=METHODS, barmode="group",
+                      color_discrete_map=ACTIVITY_COLORS)
+    for trace in fig_feed.data:
+        trace.update(text=[str(n) if n else "" for n in trace.y],
+                     textposition="outside", cliponaxis=False,
+                     hovertemplate="%{x} · %{fullData.name}: %{y}<extra></extra>")
+    peak = int(daily[METHODS].max().max())
+    style_figure(fig_feed, height=315, xaxis_title=None, yaxis_title=None,
+                 legend=dict(orientation="h", title_text="", y=1.04, yanchor="bottom"),
+                 margin=dict(l=4,r=4,t=48,b=8), bargap=0.22, bargroupgap=0.08,
+                 yaxis=dict(range=[0, peak+2], dtick=max(1, (peak+4)//5)))
 
     st.plotly_chart(
         fig_feed,
@@ -1111,7 +1109,7 @@ def show_analytics(df):
 
     st.caption(
         "Today is still in progress. "
-        "Zero means no activity was recorded."
+        "A missing bar means no feeds were logged for that method."
     )
 
     # ======================================
@@ -1119,7 +1117,7 @@ def show_analytics(df):
     # ======================================
 
     feeds = df[
-        df["Activity"] == "Feed"
+        df["Activity"].isin(FEEDS)
     ].sort_values("Timestamp")
 
     completed_days = daily[
@@ -1312,14 +1310,14 @@ def show_analytics(df):
 
     section("📅 Weekly summary")
 
-    summary = daily[["Date", "Feed", "Pee", "Poo"]].copy()
+    summary = daily[["Date", "Feed", *METHODS, "Unspecified", "Pee", "Poo"]].copy()
 
     summary["Date"] = pd.to_datetime(
         summary["Date"]
     ).dt.strftime("%a, %d %b")
 
     summary = summary.rename(columns={
-        "Feed": "🍼 Feed",
+        "Feed": "All feeds",
         "Pee": "💧 Pee",
         "Poo": "💩 Poo"
     })
@@ -1354,7 +1352,8 @@ def show_history(df):
 
     selected_activity = filter_columns[1].selectbox(
         "Activity type",
-        ["All", "Feed", "Pee", "Poo"]
+        ["All", "All feeds", *FEEDS, "Pee", "Poo"],
+        format_func=lambda x: LABELS.get(x, x)
     )
 
     filtered = df[
@@ -1362,7 +1361,9 @@ def show_history(df):
         == selected_date
     ].copy()
 
-    if selected_activity != "All":
+    if selected_activity == "All feeds":
+        filtered = filtered[filtered["Activity"].isin(FEEDS)]
+    elif selected_activity != "All":
 
         filtered = filtered[
             filtered["Activity"] == selected_activity
